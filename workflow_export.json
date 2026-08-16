@@ -1,0 +1,108 @@
+{
+  "name": "TRYAM Smart Lead Qualification & CRM Router",
+  "nodes": [
+    {
+      "id": "webhook-trigger",
+      "type": "n8n-nodes-base.webhook",
+      "name": "Inbound Lead Webhook",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-qualification",
+        "responseMode": "responseNode",
+        "authentication": "none"
+      }
+    },
+    {
+      "id": "normalize-data",
+      "type": "n8n-nodes-base.set",
+      "name": "Normalize Lead Data",
+      "parameters": {
+        "values": {
+          "full_name": "={{ $json.full_name || 'Unknown Lead' }}",
+          "work_email": "={{ $json.work_email || 'unknown@example.com' }}",
+          "estimated_budget": "={{ Number($json.estimated_budget || 0) }}",
+          "company_size": "={{ Number($json.company_size || 0) }}",
+          "project_description": "={{ $json.project_description || '' }}"
+        }
+      }
+    },
+    {
+      "id": "llm-qualifier",
+      "type": "n8n-nodes-base.httpRequest",
+      "name": "LLM Qualification",
+      "parameters": {
+        "url": "https://api.openai.com/v1/chat/completions",
+        "method": "POST",
+        "jsonParameters": true,
+        "body": {
+          "model": "gpt-4o-mini",
+          "response_format": { "type": "json_object" },
+          "messages": [
+            {
+              "role": "system",
+              "content": "Return only strict JSON with lead_score, domain, and reasoning."
+            },
+            {
+              "role": "user",
+              "content": "={{ JSON.stringify($json) }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "if-score",
+      "type": "n8n-nodes-base.if",
+      "name": "Score >= 7 ?",
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "leftValue": "={{ $json.lead_score }}",
+              "operation": "gte",
+              "rightValue": 7
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "google-sheet-log",
+      "type": "n8n-nodes-base.googleSheets",
+      "name": "Log High-Priority Lead",
+      "parameters": {
+        "operation": "append",
+        "sheetId": "YOUR_SHEET_ID"
+      }
+    },
+    {
+      "id": "slack-alert",
+      "type": "n8n-nodes-base.slack",
+      "name": "Send Internal Alert",
+      "parameters": {
+        "text": "={{ $json.full_name }} is a high-priority lead."
+      }
+    },
+    {
+      "id": "gmail-draft",
+      "type": "n8n-nodes-base.gmail",
+      "name": "Draft Nurture Email",
+      "parameters": {
+        "operation": "send",
+        "subject": "Thanks for your interest in TRYAM Automations"
+      }
+    }
+  ],
+  "connections": {
+    "webhook-trigger": { "main": [[{ "node": "normalize-data", "type": "main", "index": 0 }]] },
+    "normalize-data": { "main": [[{ "node": "llm-qualifier", "type": "main", "index": 0 }]] },
+    "llm-qualifier": { "main": [[{ "node": "if-score", "type": "main", "index": 0 }]] },
+    "if-score": {
+      "main": [
+        [{ "node": "google-sheet-log", "type": "main", "index": 0 }],
+        [{ "node": "gmail-draft", "type": "main", "index": 0 }]
+      ]
+    },
+    "google-sheet-log": { "main": [[{ "node": "slack-alert", "type": "main", "index": 0 }]] }
+  }
+}
